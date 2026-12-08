@@ -1,0 +1,16 @@
+# Runtime dependencies (Python 3.12 recommended)
+# Compatibility pins from the integration environment
+transformers==4.56.2
+sentence-transformers==5.1.0
+tokenizers==0.22.0
+huggingface-hub==0.34.4
+datasets==3.6.0
+torch>=2.6,<3
+pandas>=2.0,<3
+numpy>=1.26,<3
+streamlit>=1.40,<2
+Pillow>=10.4,<13
+opencv-python-headless>=4.10,<5
+pytesseract==0.3.13
+safetensors>=0.4.3
+# Tesseract OCR must also be installed separately at OS level.
