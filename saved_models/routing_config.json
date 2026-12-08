@@ -1,0 +1,15 @@
+{
+    "department_mapping": {
+        "Banking": "Banking Operations",
+        "Cards": "Card Services",
+        "Credit Reporting": "Credit Reporting Department",
+        "Debt Collection": "Collections Department",
+        "Money Transfer": "Payment Services",
+        "Mortgage": "Mortgage Department",
+        "Personal Loans": "Personal Loan Services",
+        "Student Loans": "Education Loan Services",
+        "Vehicle Loans": "Auto Loan Services"
+    },
+    "confidence_threshold": 60,
+    "default_model": "bert"
+}

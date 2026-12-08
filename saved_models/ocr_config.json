@@ -1,0 +1,12 @@
+{
+    "engine": "Tesseract",
+    "version": "5.4.0.20240606",
+    "tesseract_path": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
+    "language": "eng",
+    "psm": 6,
+    "upscale_factor": 2,
+    "gaussian_kernel": [
+        5,
+        5
+    ]
+}

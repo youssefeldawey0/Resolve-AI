@@ -1,0 +1,8 @@
+{
+    "temperature": 0.3,
+    "max_new_tokens": 256,
+    "max_attempts": 2,
+    "retrieval_threshold": 40,
+    "qa_threshold": 15,
+    "conversation_memory": false
+}

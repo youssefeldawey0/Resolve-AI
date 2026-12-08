@@ -1,0 +1,50 @@
+{
+    "FAQ": [
+        "What are the bank working hours?",
+        "How much does card replacement cost?",
+        "What documents are required to open an account?",
+        "How long does a bank transfer take?",
+        "What are the requirements for a personal loan?",
+        "What are the bank fees?",
+        "How can I submit a complaint?",
+        "What is the bank's complaint policy?",
+        "How can I apply for a mortgage?",
+        "What services does the bank provide?"
+    ],
+    "COMPLAINT": [
+        "My credit card was charged twice.",
+        "Money was deducted from my account incorrectly.",
+        "My bank transfer has not arrived.",
+        "My debit card is not working.",
+        "Someone used my card without permission.",
+        "My credit report contains incorrect information.",
+        "There is a problem with my loan.",
+        "The ATM did not give me my money.",
+        "My bank account has been blocked.",
+        "I am having a problem with my banking service.",
+        "Why was money deducted from my account?",
+        "I received an incorrect debt collection notice."
+    ],
+    "OUT_OF_SCOPE": [
+        "My internet connection is not working.",
+        "Can you help me fix my laptop?",
+        "What is the weather today?",
+        "How can I learn programming?",
+        "My food delivery is late.",
+        "I have a problem with my mobile phone.",
+        "Can you recommend a movie?",
+        "I need help with my homework.",
+        "My washing machine is broken.",
+        "I want to book a hotel."
+    ],
+    "GREETING": [
+        "Hello",
+        "Hi",
+        "Good morning",
+        "Good evening",
+        "Hey there",
+        "How are you?",
+        "Hello, how are you doing?",
+        "Good afternoon"
+    ]
+}

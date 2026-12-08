@@ -1,0 +1,15 @@
+{
+    "working_hours": "\n    The bank operates from Sunday to Thursday, from 9 AM to 3 PM.\n    All branches are closed on Fridays, Saturdays, and public holidays.\n    ",
+    "account_opening": "\n    Customers must provide a valid national ID and proof of address\n    to open a bank account.\n    ",
+    "cards": "\n    The card replacement fee is 100 EGP.\n    Card replacement takes 5 to 7 business days.\n    Customers who lose their cards should contact customer support\n    immediately to block the card.\n    ",
+    "money_transfer": "\n    Domestic money transfers take 1 to 3 business days.\n    International money transfers take 3 to 5 business days.\n    Transfer fees depend on the transfer type and destination.\n    ",
+    "credit_reporting": "\n    Customers can dispute incorrect information in their credit reports.\n    Credit reporting disputes are handled by the Credit Reporting Department.\n    The investigation process takes up to 30 days.\n    ",
+    "debt_collection": "\n    Customers can dispute an incorrect debt collection notice.\n    Debt collection complaints are handled by the Collections Department.\n    Customers may request verification of their outstanding debt.\n    ",
+    "personal_loans": "\n    Personal loan applications require a valid national ID,\n    proof of income, and employment documentation.\n    Loan approval depends on eligibility and credit assessment.\n    ",
+    "mortgage": "\n    Mortgage applications require proof of income, identification,\n    and property documentation.\n    Mortgage complaints are handled by the Mortgage Department.\n    ",
+    "student_loans": "\n    Student loan applications require proof of enrollment,\n    identification, and financial documentation.\n    Student loan complaints are handled by Education Loan Services.\n    ",
+    "vehicle_loans": "\n    Vehicle loan applications require a valid national ID,\n    proof of income, and vehicle documentation.\n    Vehicle loan complaints are handled by Auto Loan Services.\n    ",
+    "complaint_policy": "\n    Customers can submit complaints through the customer support system.\n    Initial complaint processing takes up to 5 business days.\n    Customers receive a reference number to track their complaints.\n    Complaints are routed to the appropriate department.\n    ",
+    "security": "\n    Customers should never share their passwords, PINs, or OTP codes.\n    Unauthorized transactions must be reported immediately.\n    Unauthorized card transactions are handled by Card Services.\n    ",
+    "customer_support": "\n    Customer support is available 24 hours a day, 7 days a week.\n    Customers can contact support for banking inquiries and complaints.\n    "
+}
