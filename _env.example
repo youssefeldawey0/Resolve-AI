@@ -1,0 +1,3 @@
+GROQ_API_KEY=your_api_key_here
+GROQ_MODEL=openai/gpt-oss-120b
+RESOLVE_ADMIN_PASSWORD=your_password_here
