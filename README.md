@@ -2,9 +2,20 @@
 
 **Smart AI-Based Customer Complaint Classification and Department Routing System**
 
-An end-to-end NLP application that turns unstructured English banking complaints into structured, categorized and routed cases. Resolve AI combines supervised deep learning, transformer-based classification, semantic retrieval, extractive question answering, an instruction-tuned LLM and OCR in a unified dark-mode Streamlit interface.
+Resolve AI is an academic project for **AIE241 – Natural Language Processing**. The application turns unstructured English banking complaints into structured, categorized and routed cases. Resolve AI combines supervised deep learning, transformer-based classification, semantic retrieval, extractive question answering, an instruction-tuned LLM and OCR in a unified dark-mode Streamlit interface.
 
 > Academic prototype: routing is simulated, bank policies are fictional, and no real banking systems are connected. Use synthetic complaints only.
+
+## Quick navigation
+
+- [Run locally](#local-setup-windows--powershell), [API-based application](#api-based-application-local-streamlit) and [try an example](#try-one-example).
+- [Dataset and preprocessing](#dataset-and-preprocessing)
+- [Model configurations](#model-configurations-and-rationale)
+- [Experimental evaluation](#evaluation)
+- [Project files and reproducibility](#project-structure)
+- [Limitations and references](#limitations-and-future-work)
+
+The intended users are customers submitting English-language complaints and support staff reviewing and routing simulated cases. The task is **multiclass text classification**, followed by a rule-based department mapping, with an optional FAQ and complaint-intake assistant.
 
 ## Features
 
@@ -41,6 +52,8 @@ flowchart TD
     F --> G[Tracking and admin dashboard]
 ```
 
+The diagram describes the original local Qwen integration. The working API-based application replaces local Qwen generation with an API call and classifies the original user message rather than the generated summary. Both versions run locally through Streamlit.
+
 ## Dataset and preprocessing
 
 **Source:** [CFPB Consumer Complaints dataset on Hugging Face](https://huggingface.co/datasets/vivekkopthsd/cfpb-consumer-complaints).
@@ -57,6 +70,40 @@ A random sample of 50,000 records with non-empty narratives was extracted from t
 | Leakage control | Exact processed-text overlap checked across splits; Keras tokenizer fitted on training data only |
 | Imbalance | Balanced class weights for RNN/BiLSTM; standard Trainer for DistilBERT |
 | Transformer input | Original narratives with the pretrained tokenizer, rather than stopword removal or TF-IDF |
+
+### Data preparation and leakage checks
+
+| Stage | Records |
+|---|---:|
+| Initial sample | 50,000 |
+| After removing full duplicates / missing records | 49,364 |
+| Unique narratives after excluding conflicting narrative labels | 41,556 |
+| After excluding Debt Management (65) and Other (4) | 41,487 |
+| After removing 16 empty processed texts | 41,471 |
+| After excluding conflicting processed texts and duplicate processed texts | 38,832 |
+
+The notebook identified 57 conflicting narratives and 20 conflicting processed texts. Exact processed-text overlaps between train/validation, train/test and validation/test were all **0**. This check does not rule out near-duplicate complaints or related cases.
+
+### Final class distribution
+
+| Category | Count | Encoded ID |
+|---|---:|---:|
+| Banking | 2,526 | 0 |
+| Cards | 3,088 | 1 |
+| Credit Reporting | 22,568 | 2 |
+| Debt Collection | 5,289 | 3 |
+| Money Transfer | 1,245 | 4 |
+| Mortgage | 1,927 | 5 |
+| Personal Loans | 635 | 6 |
+| Student Loans | 866 | 7 |
+| Vehicle Loans | 688 | 8 |
+| **Total** | **38,832** | |
+
+Credit Reporting accounts for about 58% of the final dataset, whereas Personal Loans represents only about 1.64%. Rare labels are harder to learn reliably. Class weights adjust the loss contribution of each class during recurrent model training without inflating the number of samples. The test and validation sets keep the original class distribution.
+
+### Text representation
+
+For the recurrent classifiers, processing removes URLs, HTML, mentions, masked personal information, punctuation and numbers; expands contractions and converts emoji to words; then tokenizes, removes stop words while preserving `not`, `no`, `nor` and `never`, and lemmatizes the tokens. The Keras tokenizer represents words as integer IDs and padding makes each sequence 100 tokens long. This can lose numeric details and text beyond the cutoff. DistilBERT instead uses original narratives and pretrained subword tokenization to preserve more linguistic context, with a 128-token maximum. MiniLM represents a text as a normalized vector of 384 values.
 
 The sample is not a representative chronological stream; dashboard counts describe stored cases, not real-world complaint volumes or forecasts.
 
@@ -102,7 +149,7 @@ LSTM gates help retain longer-range information, while bidirectional processing 
 | Early stopping | Validation loss, patience 3, restore best weights |
 | Imbalance handling | Balanced class weights |
 
-### 3. DistilBERT — production-path complaint classifier
+### 3. DistilBERT — final complaint classifier
 
 Base checkpoint: `distilbert-base-uncased`.
 
@@ -112,7 +159,7 @@ Original narrative → AutoTokenizer (128 tokens)
   → Predicted category + confidence → Department mapping
 ```
 
-Chosen for contextual language representations and the best observed held-out test accuracy among the three classifiers. Only this classifier is required by the final chatbot; RNN and BiLSTM remain experimental baselines.
+Chosen for contextual language representations and the best observed held-out test accuracy among the three classifiers. Only this supervised classifier is required by the final chatbot; RNN and BiLSTM remain experimental baselines.
 
 | Fine-tuning setting | Value |
 |---|---|
@@ -167,7 +214,7 @@ Checkpoint: `Qwen/Qwen2.5-3B-Instruct`.
 | Maximum generation attempts | 2 |
 | Memory-efficient loading | `low_cpu_mem_usage=True` |
 | Device | CUDA when available, otherwise CPU |
-| Conversation memory | Not implemented in the model |
+| Conversation memory | Disabled in the integrated controller |
 
 Qwen is used through prompting, not fine-tuning, to interpret complaints, request missing details and produce a concise summary for classification. A strict JSON validator checks required keys, types, allowed statuses and summary presence; invalid output is retried before returning a fallback.
 
@@ -187,15 +234,38 @@ Tesseract 5.4.0, English language, page segmentation mode 6. OpenCV converts ima
 
 ## Evaluation
 
-Reported results from the held-out 5,825-sample test split:
+### Held-out test results
 
-| Classifier | Test accuracy |
+The three trained classifiers were evaluated on the same held-out test split (5,825 complaints). Validation data guided checkpoint selection; the test set was not used to fit the Keras tokenizer or train the classifiers. Accuracy is correct predictions divided by test examples. Macro F1 averages precision-recall F1 across the nine classes equally, helping reveal weak minority-class performance.
+
+A majority-class baseline predicts Credit Reporting for every test complaint. Its accuracy is 3,386 / 5,825 = **58.13%**. With zero F1 for the eight other classes, its macro F1 is approximately **0.0817**. These baseline values are calculated directly from the notebook's test support, not a separate model training run.
+
+| Classifier | Test accuracy | Test macro F1 |
+|---|---:|---:|
+| Majority-class baseline (calculated) | 58.13% | 0.082 |
+| SimpleRNN | 57.24% | Not recorded |
+| BiLSTM | 78.20% | 0.66 |
+| **DistilBERT** | **84.74%** | **0.74** |
+
+DistilBERT exceeds the majority-class baseline by 26.61 percentage points of test accuracy. SimpleRNN is slightly below the majority-class baseline on accuracy, showing why an accuracy-only evaluation is misleading.
+
+### Validation results
+
+| Model | Validation accuracy at selected checkpoint |
 |---|---:|
-| SimpleRNN | 57.24% |
-| BiLSTM | 78.20% |
-| **DistilBERT** | **84.74%** |
+| SimpleRNN | 57.84% |
+| BiLSTM | 79.09% |
+| DistilBERT | 85.24% |
 
-DistilBERT achieved approximately 0.74 macro F1 and 0.85 weighted F1 on the test set. Best validation accuracy was 85.24%, with macro F1 of 0.7480. Accuracy alone is insufficient because Credit Reporting dominates the dataset.
+The recurrent checkpoints were selected by minimum validation loss. DistilBERT was selected by validation macro F1 (0.7480). These validation values are distinct from the held-out test results.
+
+### Architecture comparison
+
+SimpleRNN and BiLSTM shared the same stratified partitions, processed inputs, vocabulary, sequence length, embedding dimensions, class weights, loss, optimizer, training batch size and early stopping criterion. Replacing the recurrent layer with a bidirectional LSTM increased test accuracy from 57.24% to 78.20% (+20.96 percentage points). The architecture also increases trainable parameters, so the result cannot isolate the effect of bidirectionality alone. DistilBERT additionally changes the representation and training procedure, making it a broader model comparison rather than a single-factor ablation.
+
+### DistilBERT per-class results
+
+DistilBERT achieved approximately 0.74 macro F1 and 0.85 weighted F1 on the test set. Selected-checkpoint validation accuracy was 85.24%, with macro F1 of 0.7480. Accuracy alone is insufficient because Credit Reporting dominates the dataset.
 
 | Category | Precision | Recall | F1 | Test support |
 |---|---:|---:|---:|---:|
@@ -209,7 +279,20 @@ DistilBERT achieved approximately 0.74 macro F1 and 0.85 weighted F1 on the test
 | Student Loans | .80 | .79 | .80 | 130 |
 | Vehicle Loans | .55 | .54 | .55 | 103 |
 
-These are classifier metrics, not end-to-end routing accuracy. Qwen summaries differ from original narratives used for training; broader integrated evaluation remains future work.
+### Error analysis
+
+| Observed input | Expected handling | Actual classifier result | Interpretation |
+|---|---|---|---|
+| Someone used my credit card without my permission. | Cards / Card Services | SimpleRNN: Credit Reporting (25.12%); BiLSTM: Cards (46.55%); DistilBERT: Cards (69.58%) | The models disagree on the same text. BiLSTM's correct label is still below the automatic-routing threshold. |
+| My health insurance company refused to cover my hospital treatment even though my policy is still active. | Out of scope / manual review | DistilBERT: Debt Collection (42.52%), Manual Review | A closed-set classifier always returns a known category. The confidence rule prevents automatic routing for this example, but it is not a guaranteed out-of-scope detector. |
+
+DistilBERT's lowest class F1 scores are Personal Loans (0.51) and Vehicle Loans (0.55). Overlap among loan-related categories and limited training support are plausible explanations, not proven causes. Inspect misclassified texts and the confusion matrix in the training notebook to investigate.
+
+### Routing rule sensitivity (illustrative replay)
+
+For the same recorded DistilBERT prediction of Cards at 69.58%, a 60% threshold yields Card Services, whereas an 80% threshold yields Manual Review. Only the decision threshold changes in this deterministic replay. This illustrates the routing confidence-versus-coverage trade-off, but does not establish which threshold is optimal. A full validation-set threshold sweep with routing coverage and accuracy among routed cases remains future work.
+
+The results above measure classification, not end-to-end routing accuracy. The original Qwen route classifies summaries, while the API-based application passes the original input to the classifier. The team reports that the API application works locally; no separate quantitative end-to-end routing benchmark has been reported.
 
 ## Department routing
 
@@ -241,10 +324,10 @@ Confidence below 60% routes to Manual Review. This is a simulated decision rule;
 | Unrelated requests | Added intent rejection and an out-of-scope branch; not a complete OOD detector |
 | OCR noise | Grayscale, upscaling, blur, thresholding and user review |
 | CPU inference latency | Cached model loading in Streamlit; one local Qwen generation took 381.91 seconds. Generation itself has not been optimized |
-| Large model artifacts | Separate runtime weights from GitHub source; runtime model artifacts stored separately on Hugging Face; no live app deployed |
+| Large model artifacts | Store model weights separately on Hugging Face to keep the GitHub repository manageable. |
 | Complaint persistence | Lightweight CSV with unique IDs and explicit confirmation; concurrent writes and durable cloud storage remain limitations |
 
-## End-to-end example
+## End-to-end example (recorded local run)
 
 An ATM screenshot stated that the transaction was complete but cash could not be dispensed. After OCR and user review, the integrated system produced:
 
@@ -259,6 +342,20 @@ An ATM screenshot stated that the transaction was complete but cash could not be
 
 The summary did not assume that money had been deducted. This is one successful integration example, not a comprehensive benchmark.
 
+## Try one example
+
+After completing the local setup and launching either application, open the **AI Assistant** page and enter this synthetic FAQ:
+
+```text
+How much does card replacement cost?
+```
+
+Recorded result: intent `FAQ`, retrieved topic `cards`, answer **100 EGP**, retrieval similarity 66.60 and extractive QA score 69.88 (fictional policy). It should answer from the knowledge base, not generate a new policy.
+
+Next, try a complaint such as `My credit card was charged twice for the same purchase.` Expected category: Cards; expected department: Card Services if confidence is at least 60%. The standalone classifier previously returned Cards at 92.56%. The local chatbot classifies the generated summary so its precise score may differ. Click submit/confirm to save the case and receive a complaint ID, or discard it to continue without storing it.
+
+For a challenging test, enter an unrelated request such as `My internet connection is not working.` Expected: OUT_OF_SCOPE. For missing information, try `There is something wrong with my loan.` Expected: a clarification request, with no case routed until enough information is supplied. Use new synthetic examples during the live discussion; these illustrations are not a separate quantitative test set.
+
 ## Streamlit interface
 
 Dark-mode Resolve AI includes an AI Assistant, OCR intake, complaint tracking, admin dashboard and system information.
@@ -272,21 +369,29 @@ Dark-mode Resolve AI includes an AI Assistant, OCR intake, complaint tracking, a
 
 ## Project structure
 
+Expected local layout (not all model weights or data files are committed):
+
 ```text
 Resolve-AI/
-├── app.py
-├── system_integration.py
-├── system_integration.ipynb
+├── app.py                          # Original local Qwen Streamlit entry point
+├── app_api.py                      # Working API-based Streamlit entry point
+├── system_integration.py           # Local inference and CSV workflow
+├── complaint_classification.ipynb   # Training, evaluation, routing
+├── customer_support_llm.ipynb       # Intent, QA, LLM experiments
+├── system_integration.ipynb         # Integration tests
 ├── requirements.txt
 ├── README.md
+├── .gitignore
+├── .env.example                    # API/admin settings example, no real secrets
 ├── .streamlit/config.toml
-├── assets/                       # UI screenshots (to be added)
-├── data/complaints.csv            # Generated locally; do not commit records
-└── saved_models/                 # Required local runtime artifacts
-    ├── bert_complaint_model/
-    ├── intent_model/
-    ├── qa_model/
-    ├── qwen_model/
+├── assets/                         # Screenshots and demo media, if included
+├── complaints_raw.csv              # Training input, obtain separately
+├── data/complaints.csv              # Generated complaint records (do not commit)
+└── saved_models/
+    ├── bert_complaint_model/        # Fine-tuned classifier and tokenizer
+    ├── intent_model/                # MiniLM sentence encoder
+    ├── qa_model/                    # Extractive QA model
+    ├── qwen_model/                  # Local LLM weights and tokenizer
     ├── bert_label_config.json
     ├── routing_config.json
     ├── knowledge_base.json
@@ -294,20 +399,80 @@ Resolve-AI/
     ├── llm_config.json
     ├── qwen_system_prompt.txt
     ├── ocr_config.json
-    └── ocr_functions.py
+    ├── ocr_functions.py
+    ├── chatbot_functions.py
+    ├── prediction_functions.py
+    ├── rnn_model.keras              # Experimental, optional at inference
+    ├── lstm_model.keras             # Experimental, optional at inference
+    ├── keras_tokenizer.pkl
+    ├── label_encoder.pkl
+    └── sequence_config.json
 ```
 
-Training notebooks and recurrent model artifacts can be kept separately for reproducibility; they are not required for Streamlit inference.
+The exact filenames may differ if notebooks are in a `notebooks/` folder; launch scripts and place dataset/model paths according to their working directory. For the original Qwen application, `app.py` imports `system_integration.py`. The API-based application contains its own integrated backend in `app_api.py`. Keep the classification, LLM and integration notebooks available to reproduce experiments and explain the implementation. RNN and BiLSTM are experimental classifiers, not required for the final chatbot.
 
 ## Model availability and repository contents
 
 The GitHub repository contains the source code, documentation, and configuration files rather than all trained model weights. The full runtime model bundle is approximately 6.8 GB and is stored separately in the [Resolve AI model repository on Hugging Face](https://huggingface.co/youssefeldawey/resolve-ai-models). Access may require permission from the repository owner if it is private. The RNN and BiLSTM weights are not needed for the running application and are not included in that runtime bundle.
 
-Training notebooks may be included for reproducibility. Raw complaint datasets, generated complaint records, credentials, virtual environments, caches and training checkpoints should not be committed. The dataset source is linked above.
+Include the training and integration notebooks for reproducibility. Raw complaint datasets, generated complaint records, credentials, virtual environments, caches and training checkpoints should not be committed. The dataset source is linked above.
+
+### Obtain the training dataset
+
+The original dataset is available from the linked CFPB dataset source. To reproduce the reported split exactly, obtain the same permitted 50,000-row `complaints_raw.csv` sample from the project authors. A new random sample changes the data and therefore the metrics. If the original sample is unavailable, this extraction recreates the sampling procedure:
+
+```python
+import duckdb
+
+url = (
+    "https://huggingface.co/datasets/vivekkopthsd/"
+    "cfpb-consumer-complaints/resolve/main/complaints.parquet"
+)
+
+df = duckdb.execute("""
+    SELECT date_received, narrative, product, issue, company, timely_response
+    FROM read_parquet(?)
+    WHERE narrative IS NOT NULL
+      AND length(trim(narrative)) > 30
+      AND product IS NOT NULL
+    ORDER BY random()
+    LIMIT 50000
+""", [url]).df()
+
+df.to_csv("complaints_raw.csv", index=False, encoding="utf-8")
+```
+
+Install DuckDB and Pandas before running the extraction. If recreating the sample in UTF-8, use `encoding="utf-8"` in the training notebook's corresponding read cell. Follow the data source's terms and avoid committing raw personal narratives. The dataset is required for retraining, not for running the saved models.
+
+### Reproduce the training evaluation
+
+Open `complaint_classification.ipynb` in Jupyter or VS Code. Install the additional notebook dependencies (TensorFlow/Keras, scikit-learn, matplotlib, seaborn, NLTK, emoji, contractions, DuckDB, Hugging Face Datasets and Accelerate) into a separate training environment if necessary. Download the NLTK resources `punkt_tab`, `stopwords` and `wordnet` using `python -m nltk.downloader punkt_tab stopwords wordnet`.
+
+Run data loading, cleaning, label encoding, stratified splitting (random state 42), class-weight calculation, recurrent training/evaluation, DistilBERT fine-tuning and test evaluation in that order. Fit the Keras tokenizer on the training split only. The saved notebook refers to `bert_train_df`, `bert_val_df` and `bert_test_df` before defining them in the visible cells. If running a fresh kernel, define these immediately before creating the three Hugging Face datasets:
+
+```python
+def to_bert_frame(frame):
+    return frame[["narrative", "Label_encoded"]].rename(
+        columns={"narrative": "text", "Label_encoded": "label"}
+    )
+
+bert_train_df = to_bert_frame(df_train)
+bert_val_df = to_bert_frame(df_val)
+bert_test_df = to_bert_frame(df_test)
+```
+
+When using Transformers 4.56.2, pass `return_token_type_ids=False` when tokenizing for DistilBERT if necessary, because the model does not accept token type IDs. Training and inference library versions need not be identical, so preserve the tested runtime pins for local inference. Exact model reproduction additionally depends on the original sample, checkpoints, software versions, hardware and training randomness.
 
 ## Local setup (Windows / PowerShell)
 
-Clone or download this GitHub repository and open a terminal in its root directory. Python 3.12 is recommended. Use a fresh virtual environment so existing Python projects are not affected:
+Clone this GitHub repository and open a terminal in its root directory:
+
+```powershell
+git clone https://github.com/youssefeldawey0/Resolve-AI.git
+cd Resolve-AI
+```
+
+Python 3.12 is recommended. Use a fresh virtual environment so existing Python projects are not affected:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -324,7 +489,7 @@ Download the runtime model bundle into `saved_models/` using the Hugging Face CL
 
 If the model repository is private, request access from its owner and authenticate first using `.\.venv\Scripts\hf.exe auth login`. Use your own authorized token; never commit it. Alternatively, obtain the complete saved model bundle from the project authors and extract it into `saved_models/`. Preserve the folder structure shown above, including the compatible MiniLM configuration files. The original integration module loads models locally and does not automatically download missing weights.
 
-Start the application:
+Start the original Qwen-based application (the API-based application is described below):
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run app.py
@@ -337,11 +502,23 @@ $env:RESOLVE_ADMIN_PASSWORD = "<your-private-demo-password>"
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Allow sufficient disk space and RAM for the model bundle and runtime. CPU inference, especially Qwen generation, can take several minutes. A compatible GPU may improve performance. The requirements manifest is not a fully tested clean-environment lockfile. Training notebooks require additional libraries such as TensorFlow/Keras, NLTK, emoji, contractions, imbalanced-learn, DuckDB and scikit-learn.
+Allow sufficient disk space and RAM for the model bundle and runtime. CPU inference, especially Qwen generation, can take several minutes. A compatible GPU may improve performance. See [requirements.txt](requirements.txt) for runtime dependencies and compatibility pins. The requirements manifest is not a fully tested clean-environment lockfile. Training notebooks require additional libraries such as TensorFlow/Keras, NLTK, emoji, contractions, imbalanced-learn, DuckDB and scikit-learn.
 
-## Deployment status
+## API-based application (local Streamlit)
 
-The complete application runs locally using Streamlit. No public live demo is currently available. GitHub hosts the source code and Hugging Face hosts the separate runtime model bundle; neither is a running application endpoint.
+`app_api.py` replaces local Qwen generation with a Groq chat-completions request (default model configured in the code: `openai/gpt-oss-120b`). It still loads the local fine-tuned DistilBERT classifier, MiniLM encoder and extractive QA model. It requires the JSON configuration files, prompt and OCR function, but does not need the local Qwen weights. It classifies the original complaint after the generation status is COMPLAINT_READY, reducing dependence on summary wording. Records are stored separately in `data/complaints_api.csv`.
+
+If authorized API credentials are already available, configure them privately via environment variables, local `.env` or Streamlit secrets (`GROQ_API_KEY`, `GROQ_MODEL`, optional `RESOLVE_ADMIN_PASSWORD`). Do not publish credentials or send actual financial information. Launch the variant with:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app_api.py
+```
+
+The API-based application was developed to address the high CPU latency of local Qwen generation. It is the working local version used by the project team. The original Qwen-based application remains available as a local inference alternative.
+
+## Live demonstration
+
+Run the working API-based Streamlit application locally using `app_api.py`; the original Qwen-based version is also available through `app.py`. GitHub hosts the project source code and Hugging Face hosts separate model artifacts. For the course discussion, test the local application on new synthetic inputs and compare the results with the expected categories, answers and routing decisions.
 
 ## Limitations and future work
 
@@ -353,6 +530,33 @@ The complete application runs locally using Streamlit. No public live demo is cu
 - Strengthen privacy controls, authorization and input/output validation before any real-world use.
 
 Do not enter actual account numbers, card details, passwords, PINs, OTPs or personal financial information. The fictional knowledge base is not financial advice or official bank policy.
+
+## Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| Model cannot load / missing configuration | Confirm that all required files in `saved_models/` are non-empty; ensure the extracted bundle is in the correct folder. |
+| Question-answering pipeline missing | Use the pinned Transformers 4.x runtime rather than a version that removes the extractive QA pipeline. |
+| DistilBERT rejects `token_type_ids` | Disable token type IDs for the model's input. |
+| SentenceTransformer module or pooling errors | Use the compatible saved configuration and runtime pins; keep an untouched backup of the original model. |
+| Tesseract not found | Install the executable separately and set the correct executable path or PATH. |
+| Slow local complaint response | Qwen CPU generation can take minutes. Use the FAQ/classifier for quick component checks and allow sufficient time for the live full-system test. |
+| API configuration | Set authorized API settings privately and do not commit credentials. |
+
+## References and AI assistance
+
+- Consumer Financial Protection Bureau (CFPB), [Consumer Complaint Database](https://www.consumerfinance.gov/data-research/consumer-complaints/).
+- Dataset mirror: [CFPB Consumer Complaints on Hugging Face](https://huggingface.co/datasets/vivekkopthsd/cfpb-consumer-complaints).
+- Hugging Face, [DistilBERT base uncased](https://huggingface.co/distilbert/distilbert-base-uncased).
+- Sentence Transformers, [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2).
+- Hugging Face, [DistilBERT fine-tuned on SQuAD](https://huggingface.co/distilbert/distilbert-base-cased-distilled-squad).
+- Qwen, [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct).
+- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), [OpenCV](https://opencv.org/), [TensorFlow/Keras](https://www.tensorflow.org/), and [Streamlit](https://streamlit.io/).
+- Project source and experimental notebooks: [Resolve-AI](https://github.com/youssefeldawey0/Resolve-AI).
+
+**Reused components:** pretrained transformer checkpoints, tokenizers, library implementations and OCR engine. **Team implementation:** data preparation and label mapping, recurrent model architectures and training, DistilBERT fine-tuning, model comparison, intent examples, fictional knowledge base, prompting and output validation, complaint routing, OCR intake and Streamlit integration.
+
+**AI assistance disclosure:** ChatGPT assisted with code suggestions, troubleshooting, prompt design, integration and documentation. Reported numerical model results are taken from the project notebook outputs or explicitly marked calculations; proposed tests are not presented as completed experiments. Team members should verify the code and results and explain their own contributions during the discussion.
 
 ## Technology stack
 
