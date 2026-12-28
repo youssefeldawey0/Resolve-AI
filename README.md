@@ -2,7 +2,7 @@
 
 **Smart AI-Based Customer Complaint Classification and Department Routing System**
 
-Resolve AI is an academic project for **AIE241 – Natural Language Processing**. The application turns unstructured English banking complaints into structured, categorized and routed cases. Resolve AI combines supervised deep learning, transformer-based classification, semantic retrieval, extractive question answering, an instruction-tuned LLM and OCR in a unified dark-mode Streamlit interface.
+Resolve AI is an academic project for **AIE241 – Natural Language Processing**. The application turns unstructured English banking complaints into structured, categorized and routed cases. Resolve AI combines supervised deep learning, transformer-based classification, semantic retrieval, extractive question answering, an instruction-tuned LLM and OCR in a unified dark-mode Streamlit interface. Two local entry points are provided: a Qwen-based application and a modular Groq API-based application.
 
 > Academic prototype: routing is simulated, bank policies are fictional, and no real banking systems are connected. Use synthetic complaints only.
 
@@ -16,6 +16,21 @@ Resolve AI is an academic project for **AIE241 – Natural Language Processing**
 - [Limitations and references](#limitations-and-future-work)
 
 The intended users are customers submitting English-language complaints and support staff reviewing and routing simulated cases. The task is **multiclass text classification**, followed by a rule-based department mapping, with an optional FAQ and complaint-intake assistant.
+
+## Application versions
+
+| Component | Local Qwen version | Modular API version |
+|---|---|---|
+| Streamlit entry point | `app.py` | `app_api_modular.py` |
+| Integration | `system_integration.py` | Integrated backend in the app, with API calls delegated to `groq_api.py` |
+| Complaint understanding | Qwen2.5-3B-Instruct, local inference | GPT-OSS-120B via Groq (default model) |
+| Intent, FAQ and complaint classifier | Local MiniLM and DistilBERT models | Same local MiniLM and DistilBERT models |
+| Classifier input | Generated complaint summary | Original user message |
+| Complaint storage | `data/complaints.csv` | `data/complaints_api.csv` |
+| Local Qwen weights | Required | Not required |
+| External generation API | Not required | Required for the complaint-understanding branch |
+
+Both versions are intended for local Streamlit execution. No public live demo is claimed.
 
 ## Features
 
@@ -39,10 +54,14 @@ flowchart TD
     K --> Q[DistilBERT extractive QA]
     Q --> U[Assistant response]
     C -->|Greeting or out of scope| U
-    C -->|Complaint| L[Qwen 2.5 3B Instruct]
+    C -->|Complaint| V{Application version}
+    V -->|Local| L[Qwen 2.5 3B Instruct]
+    V -->|API| A1[Groq API: GPT-OSS-120B]
     L --> J[JSON validation]
-    J -->|Need more information| U
-    J -->|Complaint ready| D[Fine-tuned DistilBERT classifier]
+    A1 --> J
+    J -->|Need more information or out of scope| U
+    J -->|Complaint ready| I[Classifier input: summary or original message]
+    I --> D[Fine-tuned DistilBERT classifier]
     D --> T{Confidence at least 60%?}
     T -->|Yes| P[Proposed department]
     T -->|No| M[Manual review]
@@ -52,7 +71,7 @@ flowchart TD
     F --> G[Tracking and admin dashboard]
 ```
 
-The diagram describes the original local Qwen integration. The working API-based application replaces local Qwen generation with an API call and classifies the original user message rather than the generated summary. Both versions run locally through Streamlit.
+The diagram covers both integrations. The local Qwen version classifies the generated summary. The modular API version uses `groq_api.py` for complaint understanding and classifies the original user message once the LLM returns `COMPLAINT_READY`. FAQ handling, intent detection, OCR, classification and department routing remain local in both versions.
 
 ## Dataset and preprocessing
 
@@ -200,7 +219,7 @@ Question + retrieved policy passage → Extractive QA → Answer span + score
 
 The pretrained extractive QA model answers from the selected passage instead of generating unrestricted banking policy claims. Retrieval below 40 or QA score below 15 triggers a fallback. These thresholds are heuristic, not validated safety guarantees. No additional QA fine-tuning was performed.
 
-### 6. Qwen 2.5 3B Instruct — complaint understanding
+### 6. Qwen 2.5 3B Instruct — local complaint understanding
 
 Checkpoint: `Qwen/Qwen2.5-3B-Instruct`.
 
@@ -228,7 +247,40 @@ Qwen is used through prompting, not fine-tuning, to interpret complaints, reques
 
 Allowed statuses: `NEED_MORE_INFO`, `COMPLAINT_READY`, `OUT_OF_SCOPE`. Chat history in the UI does not imply multi-turn reasoning by the model; users may need to restate a complete complaint.
 
-### 7. OCR — image-based intake
+### 7. GPT-OSS-120B via Groq — API-based complaint understanding
+
+Default hosted model: `openai/gpt-oss-120b`. This model replaces **only** the local Qwen generation stage when running `app_api_modular.py`; the trained complaint classifier, intent encoder, and FAQ model are unchanged.
+
+| Inference configuration | Value |
+|---|---|
+| Provider | Groq |
+| API client | LangChain `ChatGroq` |
+| Default model | `openai/gpt-oss-120b` (configurable using `GROQ_MODEL`) |
+| Temperature | 0.3 |
+| Completion token limit | 1,024 with the saved configuration; computed as `max(1024, max_new_tokens)` |
+| Request timeout | 60 seconds |
+| Client retries | Up to 2 |
+| JSON-validation attempts | 2, from `llm_config.json` |
+| Response format | JSON object |
+| Prompt | `saved_models/qwen_system_prompt.txt` (reused from the local Qwen version) |
+| Conversation memory | Disabled |
+
+The API code lives in a standalone module, `groq_api.py`. It creates the system/human prompt using `ChatPromptTemplate`, connects to the model using `ChatGroq`, and parses the response using `StrOutputParser`.
+
+```text
+app_api_modular.py
+  → generate_groq_response(user_message, temperature)
+  → create_chain() in groq_api.py
+  → Prompt | ChatGroq | StrOutputParser
+  → validate_groq_output()
+  → response + status + complaint_summary
+  → if COMPLAINT_READY: classify original message using fine-tuned DistilBERT
+  → route by category and confidence
+```
+
+The validator enforces the same three JSON fields and allowed statuses described for Qwen. It retries invalid output and returns a clarification fallback when validation fails. API connection or HTTP failures are reported separately. GPT-OSS is used through prompting, not fine-tuning. Although the shared prompt filename contains “qwen”, the modular API version does not load or call Qwen. This separation simplifies maintenance without changing the classifier's training or recorded evaluation results.
+
+### 8. OCR — image-based intake
 
 Tesseract 5.4.0, English language, page segmentation mode 6. OpenCV converts images to grayscale, upscales by 2× with cubic interpolation, applies a 5×5 Gaussian blur and Otsu thresholding. Text cleanup includes basic redaction patterns. The user reviews extracted text before sending it to the assistant. Redaction is best-effort, not a privacy guarantee.
 
@@ -292,7 +344,7 @@ DistilBERT's lowest class F1 scores are Personal Loans (0.51) and Vehicle Loans 
 
 For the same recorded DistilBERT prediction of Cards at 69.58%, a 60% threshold yields Card Services, whereas an 80% threshold yields Manual Review. Only the decision threshold changes in this deterministic replay. This illustrates the routing confidence-versus-coverage trade-off, but does not establish which threshold is optimal. A full validation-set threshold sweep with routing coverage and accuracy among routed cases remains future work.
 
-The results above measure classification, not end-to-end routing accuracy. The original Qwen route classifies summaries, while the API-based application passes the original input to the classifier. The team reports that the API application works locally; no separate quantitative end-to-end routing benchmark has been reported.
+The results above measure classification, not end-to-end routing accuracy. The local Qwen route classifies summaries, while the modular API-based application passes the original input to the classifier. The team reports that the API application works locally; no separate quantitative end-to-end routing benchmark or controlled Groq-versus-Qwen latency comparison has been reported.
 
 ## Department routing
 
@@ -323,7 +375,8 @@ Confidence below 60% routes to Manual Review. This is a simulated decision rule;
 | Invalid LLM JSON | Added schema validation, retry and fallback |
 | Unrelated requests | Added intent rejection and an out-of-scope branch; not a complete OOD detector |
 | OCR noise | Grayscale, upscaling, blur, thresholding and user review |
-| CPU inference latency | Cached model loading in Streamlit; one local Qwen generation took 381.91 seconds. Generation itself has not been optimized |
+| CPU inference latency | Cached model loading in Streamlit; one local Qwen generation took 381.91 seconds. The API variant offloads generation to Groq instead of loading Qwen locally. No controlled latency comparison has been recorded |
+| API integration and maintainability | Separated API settings, LangChain prompt chain, JSON validation and API error handling into `groq_api.py`; the Streamlit controller calls the module. API availability and credentials remain external dependencies |
 | Large model artifacts | Store model weights separately on Hugging Face to keep the GitHub repository manageable. |
 | Complaint persistence | Lightweight CSV with unique IDs and explicit confirmation; concurrent writes and durable cloud storage remain limitations |
 
@@ -374,7 +427,8 @@ Expected local layout (not all model weights or data files are committed):
 ```text
 Resolve-AI/
 ├── app.py                          # Original local Qwen Streamlit entry point
-├── app_api.py                      # Working API-based Streamlit entry point
+├── app_api_modular.py              # Modular API-based Streamlit entry point
+├── groq_api.py                     # Groq/LangChain generation and JSON validation
 ├── system_integration.py           # Local inference and CSV workflow
 ├── complaint_classification.ipynb   # Training, evaluation, routing
 ├── customer_support_llm.ipynb       # Intent, QA, LLM experiments
@@ -386,7 +440,10 @@ Resolve-AI/
 ├── .streamlit/config.toml
 ├── assets/                         # Screenshots and demo media, if included
 ├── complaints_raw.csv              # Training input, obtain separately
-├── data/complaints.csv              # Generated complaint records (do not commit)
+├── data/
+│   ├── complaints.csv              # Generated local Qwen complaint records
+│   └── complaints_api.csv          # Generated API-version complaint records
+│                                   # Do not commit either CSV
 └── saved_models/
     ├── bert_complaint_model/        # Fine-tuned classifier and tokenizer
     ├── intent_model/                # MiniLM sentence encoder
@@ -409,11 +466,13 @@ Resolve-AI/
     └── sequence_config.json
 ```
 
-The exact filenames may differ if notebooks are in a `notebooks/` folder; launch scripts and place dataset/model paths according to their working directory. For the original Qwen application, `app.py` imports `system_integration.py`. The API-based application contains its own integrated backend in `app_api.py`. Keep the classification, LLM and integration notebooks available to reproduce experiments and explain the implementation. RNN and BiLSTM are experimental classifiers, not required for the final chatbot.
+The exact filenames may differ if notebooks are in a `notebooks/` folder; launch scripts and place dataset/model paths according to their working directory. For the original Qwen application, `app.py` imports `system_integration.py`. The modular API-based application contains its local NLP backend in `app_api_modular.py` and imports `generate_groq_response` from `groq_api.py`. Keep the classification, LLM and integration notebooks available to reproduce experiments and explain the implementation. RNN and BiLSTM are experimental classifiers, not required for the final chatbot.
 
 ## Model availability and repository contents
 
 The GitHub repository contains the source code, documentation, and configuration files rather than all trained model weights. The full runtime model bundle is approximately 6.8 GB and is stored separately in the [Resolve AI model repository on Hugging Face](https://huggingface.co/youssefeldawey/resolve-ai-models). Access may require permission from the repository owner if it is private. The RNN and BiLSTM weights are not needed for the running application and are not included in that runtime bundle.
+
+For `app_api_modular.py`, only three local model directories are needed: `bert_complaint_model/`, `intent_model/` and `qa_model/`, together with the label/routing configurations, knowledge base, intent examples, LLM configuration, shared system prompt, OCR configuration and OCR function. The larger `qwen_model/` directory is required only by `app.py`. Both entry points load their required saved models locally, so cloning the GitHub code alone is not sufficient to run the system.
 
 Include the training and integration notebooks for reproducibility. Raw complaint datasets, generated complaint records, credentials, virtual environments, caches and training checkpoints should not be committed. The dataset source is linked above.
 
@@ -487,7 +546,7 @@ Download the runtime model bundle into `saved_models/` using the Hugging Face CL
 .\.venv\Scripts\hf.exe download youssefeldawey/resolve-ai-models --local-dir saved_models
 ```
 
-If the model repository is private, request access from its owner and authenticate first using `.\.venv\Scripts\hf.exe auth login`. Use your own authorized token; never commit it. Alternatively, obtain the complete saved model bundle from the project authors and extract it into `saved_models/`. Preserve the folder structure shown above, including the compatible MiniLM configuration files. The original integration module loads models locally and does not automatically download missing weights.
+If the model repository is private, request access from its owner and authenticate first using `.\.venv\Scripts\hf.exe auth login`. Use your own authorized token; never commit it. Alternatively, obtain the complete saved model bundle from the project authors and extract it into `saved_models/`. Preserve the folder structure shown above, including the compatible MiniLM configuration files. The original integration module and the modular API application load model files locally and do not automatically download missing weights. If using only the API variant, obtain the three required model directories and configuration files listed above instead of the full Qwen bundle.
 
 Start the original Qwen-based application (the API-based application is described below):
 
@@ -506,25 +565,54 @@ Allow sufficient disk space and RAM for the model bundle and runtime. CPU infere
 
 ## API-based application (local Streamlit)
 
-`app_api.py` replaces local Qwen generation with a Groq chat-completions request (default model configured in the code: `openai/gpt-oss-120b`). It still loads the local fine-tuned DistilBERT classifier, MiniLM encoder and extractive QA model. It requires the JSON configuration files, prompt and OCR function, but does not need the local Qwen weights. It classifies the original complaint after the generation status is COMPLAINT_READY, reducing dependence on summary wording. Records are stored separately in `data/complaints_api.csv`.
+`app_api_modular.py` delegates complaint understanding to `groq_api.py`, which uses LangChain and the Groq chat-completions API (default model: `openai/gpt-oss-120b`). It still loads the local fine-tuned DistilBERT classifier, MiniLM encoder and extractive QA model. It requires the JSON configuration files, prompt and OCR function, but does not need the local Qwen weights. It classifies the original complaint after generation returns `COMPLAINT_READY`, reducing dependence on summary wording. Records are stored separately in `data/complaints_api.csv`.
 
-If authorized API credentials are already available, configure them privately via environment variables, local `.env` or Streamlit secrets (`GROQ_API_KEY`, `GROQ_MODEL`, optional `RESOLVE_ADMIN_PASSWORD`). Do not publish credentials or send actual financial information. Launch the variant with:
+### API dependencies and configuration
+
+Use the same compatible runtime environment described above, including the pinned Transformer packages. The modular API variant additionally imports:
+
+- `langchain-groq` — the ChatGroq model client.
+- `langchain-core` — prompt templates, chains and output parsing.
+- `groq` — the underlying client and API error classes.
+- `python-dotenv` — reading local API settings.
+
+If these packages are missing from `requirements.txt`, install them in the fresh virtual environment after installing the runtime requirements:
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app_api.py
+.\.venv\Scripts\python.exe -m pip freeze | Set-Content -Encoding ascii constraints.txt
+.\.venv\Scripts\python.exe -m pip install -c constraints.txt langchain-groq langchain-core groq python-dotenv
 ```
 
-The API-based application was developed to address the high CPU latency of local Qwen generation. It is the working local version used by the project team. The original Qwen-based application remains available as a local inference alternative.
+The constraints file protects the versions already installed in that environment. If the resolver reports a conflict, stop and resolve it in the separate environment. Include these packages in the API runtime requirements if they are not already listed in `requirements.txt`. Retain the existing NLP compatibility pins; avoid upgrading the transformer packages simply to add the API dependencies. Set up and test dependency changes in a separate virtual environment rather than altering a working environment.
+
+If authorized API credentials are already available, configure them privately via local `.env`, environment variables or Streamlit secrets. The modular API reads settings from `.env` first, then environment variables, then Streamlit secrets. The repository's `.env.example` should contain placeholders only:
+
+```dotenv
+GROQ_API_KEY=your_api_key_here
+GROQ_MODEL=openai/gpt-oss-120b
+RESOLVE_ADMIN_PASSWORD=your_private_demo_password
+```
+
+Do not publish the populated `.env`, credentials or actual financial information. Ensure `groq_api.py` is in the same directory as `app_api_modular.py`.
+
+### Launch the modular application
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app_api_modular.py
+```
+
+The API-based application was developed to address the high CPU latency of local Qwen generation. It is intended for the faster local Streamlit demonstration, subject to API availability. The original Qwen-based application remains available as a local inference alternative.
 
 ## Live demonstration
 
-Run the working API-based Streamlit application locally using `app_api.py`; the original Qwen-based version is also available through `app.py`. GitHub hosts the project source code and Hugging Face hosts separate model artifacts. For the course discussion, test the local application on new synthetic inputs and compare the results with the expected categories, answers and routing decisions.
+Run the modular API-based Streamlit application locally using `app_api_modular.py`; the original Qwen-based version is also available through `app.py`. The two entry points are alternatives, not two applications that must run together. GitHub hosts the project source code and Hugging Face hosts separate model artifacts. For the course discussion, test the local application on new synthetic inputs and compare the results with the expected categories, answers and routing decisions.
 
 ## Limitations and future work
 
 - Improve minority-class recall and evaluate confidence thresholds on separate validation data.
 - Evaluate routing accuracy on generated summaries and broader OCR inputs.
 - Reduce Qwen latency with compatible GPU hosting or carefully evaluated optimization.
+- Evaluate the Groq-based variant's output quality, latency and availability using a controlled end-to-end test set; API generation requires network access and may be subject to provider limits.
 - Add genuine multi-turn complaint context if required.
 - Replace CSV with durable, concurrency-safe storage for a multi-user deployment.
 - Strengthen privacy controls, authorization and input/output validation before any real-world use.
@@ -541,7 +629,8 @@ Do not enter actual account numbers, card details, passwords, PINs, OTPs or pers
 | SentenceTransformer module or pooling errors | Use the compatible saved configuration and runtime pins; keep an untouched backup of the original model. |
 | Tesseract not found | Install the executable separately and set the correct executable path or PATH. |
 | Slow local complaint response | Qwen CPU generation can take minutes. Use the FAQ/classifier for quick component checks and allow sufficient time for the live full-system test. |
-| API configuration | Set authorized API settings privately and do not commit credentials. |
+| API configuration | Ensure `groq_api.py` is beside `app_api_modular.py`, the additional API dependencies are installed, and authorized API settings are configured privately. Do not commit credentials. |
+| API request fails | Check the reported HTTP status, configured model, credential validity, quota and network connectivity. Local FAQ and classification models do not require Groq generation. |
 
 ## References and AI assistance
 
@@ -551,13 +640,14 @@ Do not enter actual account numbers, card details, passwords, PINs, OTPs or pers
 - Sentence Transformers, [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2).
 - Hugging Face, [DistilBERT fine-tuned on SQuAD](https://huggingface.co/distilbert/distilbert-base-cased-distilled-squad).
 - Qwen, [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct).
+- OpenAI, [GPT-OSS-120B](https://huggingface.co/openai/gpt-oss-120b); [Groq](https://groq.com/); [LangChain](https://www.langchain.com/).
 - [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), [OpenCV](https://opencv.org/), [TensorFlow/Keras](https://www.tensorflow.org/), and [Streamlit](https://streamlit.io/).
 - Project source and experimental notebooks: [Resolve-AI](https://github.com/youssefeldawey0/Resolve-AI).
 
-**Reused components:** pretrained transformer checkpoints, tokenizers, library implementations and OCR engine. **Team implementation:** data preparation and label mapping, recurrent model architectures and training, DistilBERT fine-tuning, model comparison, intent examples, fictional knowledge base, prompting and output validation, complaint routing, OCR intake and Streamlit integration.
+**Reused components:** pretrained transformer checkpoints, tokenizers, library implementations and OCR engine. **Team implementation:** data preparation and label mapping, recurrent model architectures and training, DistilBERT fine-tuning, model comparison, intent examples, fictional knowledge base, prompting and output validation, complaint routing, OCR intake, Streamlit integration and modular API orchestration.
 
 **AI assistance disclosure:** ChatGPT assisted with code suggestions, troubleshooting, prompt design, integration and documentation. Reported numerical model results are taken from the project notebook outputs or explicitly marked calculations; proposed tests are not presented as completed experiments. Team members should verify the code and results and explain their own contributions during the discussion.
 
 ## Technology stack
 
-Python · PyTorch · TensorFlow/Keras · Hugging Face Transformers · Sentence Transformers · scikit-learn · Pandas · NumPy · DuckDB · NLTK · OpenCV · Tesseract · Streamlit
+Python · PyTorch · TensorFlow/Keras · Hugging Face Transformers · Sentence Transformers · scikit-learn · Pandas · NumPy · DuckDB · NLTK · OpenCV · Tesseract · Streamlit · Groq · LangChain · python-dotenv
